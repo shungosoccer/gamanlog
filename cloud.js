@@ -165,3 +165,50 @@ export async function addComment(postId, text) {
 export async function deleteComment(postId, commentId) {
   await F.deleteDoc(F.doc(postRef(postId), 'comments', commentId));
 }
+// ===== 個人記録（Googleアカウントごとに保存） =====
+
+export async function loadPersonalEntries() {
+  if (!user || !db) return [];
+
+  const ref = F.collection(db, 'users', user.uid, 'entries');
+  const snap = await F.getDocs(ref);
+
+  return snap.docs.map(d => d.data());
+}
+
+export async function savePersonalEntry(entry) {
+  if (!user || !db) throw new Error('ログインが必要です');
+
+  await F.setDoc(
+    F.doc(db, 'users', user.uid, 'entries', String(entry.id)),
+    entry
+  );
+}
+
+export async function deletePersonalEntry(entryId) {
+  if (!user || !db) throw new Error('ログインが必要です');
+
+  await F.deleteDoc(
+    F.doc(db, 'users', user.uid, 'entries', String(entryId))
+  );
+}
+
+// ===== 既存の端末内記録をFirebaseへ移行 =====
+
+export async function migratePersonalEntries(entries) {
+  if (!user || !db) throw new Error('ログインが必要です');
+
+  const ref = F.collection(db, 'users', user.uid, 'entries');
+  const snap = await F.getDocs(ref);
+
+  // Firebaseにすでに記録がある場合は上書きしない
+  if (!snap.empty) {
+    return { migrated: false, reason: 'already-exists' };
+  }
+
+  for (const entry of entries) {
+    await savePersonalEntry(entry);
+  }
+
+  return { migrated: true, count: entries.length };
+}

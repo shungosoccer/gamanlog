@@ -3,6 +3,7 @@
 // 友人共有：cloud.js（Firebase）。設定していなければ共有機能は出ない。
 
 const STORAGE_KEY = 'gamanlog_entries';
+let activeStorageKey = `${STORAGE_KEY}_local`;
 
 // 結果の種類と、画面に出す名前
 const RESULT_LABELS = { pending: '我慢中', kept: '我慢できた', gaveIn: '結局やった' };
@@ -40,27 +41,31 @@ const REACTIONS = [
 ];
 
 // ---------- データの読み書き ----------
+
+function setPersonalStorageKey(uid) {
+  activeStorageKey = uid
+    ? `${STORAGE_KEY}_${uid}`
+    : `${STORAGE_KEY}_local`;
+}
+
 function loadEntries() {
   try {
-    const data = JSON.parse(localStorage.getItem(STORAGE_KEY));
+    const data = JSON.parse(localStorage.getItem(activeStorageKey));
     return Array.isArray(data) ? data : [];
-  } catch (e) {
-    return [];   // データが壊れていてもアプリが止まらないようにする
-  }
+  } catch (e) { return []; }
 }
 
 function saveEntries(entries) {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(entries));
+    localStorage.setItem(activeStorageKey, JSON.stringify(entries));
     return true;
-  } catch (e) {
-    return false;   // 容量オーバーなど
-  }
+  } catch (e) { return false; }
 }
 
 function findEntry(id) {
   return loadEntries().find(e => e.id === id);
 }
+
 
 // ---------- 表示用の便利関数 ----------
 function yen(n) { return Number(n).toLocaleString('ja-JP'); }
@@ -190,6 +195,7 @@ function changeResult(result) {
   entry.result = result;
   if (!saveEntries(entries)) { alert('保存できませんでした。'); return; }
   syncEntryToCloud(entry);
+  syncPersonalEntryToCloud(entry);
   renderDetail();
 }
 
@@ -197,7 +203,10 @@ function deleteCurrent() {
   if (!confirm('この記録を削除します。元に戻せません。よろしいですか？')) return;
   const target = findEntry(currentId);
   saveEntries(loadEntries().filter(e => e.id !== currentId));
-  if (target) syncEntryToCloud({ ...target, shared: false }, target.shared);   // 共有分も消す
+  if (target) {
+    syncEntryToCloud({ ...target, shared: false }, target.shared);
+    deletePersonalEntryFromCloud(target.id);
+  }
   currentId = null;
   showHome();
 }
@@ -369,6 +378,7 @@ $('entry-form').addEventListener('submit', event => {
     return;
   }
   syncEntryToCloud(savedEntry, wasShared);
+  syncPersonalEntryToCloud(savedEntry);
   const wasEditing = !!editingId;
   editingId = null;
   if (wasEditing) showDetail(idToShow); else showHome();
@@ -430,6 +440,28 @@ async function syncEntryToCloud(entry, wasShared = entry && entry.shared) {
   } catch (e) { reportError('共有に失敗しました', e); }
 }
 
+// 個人記録を自分のGoogleアカウントのFirebaseに保存する
+async function syncPersonalEntryToCloud(entry) {
+  if (!entry || !Cloud || !cloudState.user) return;
+
+  try {
+    await Cloud.savePersonalEntry(entry);
+  } catch (e) {
+    reportError('個人記録のクラウド保存に失敗しました', e);
+  }
+}
+
+// 個人記録をFirebaseから削除する
+async function deletePersonalEntryFromCloud(entryId) {
+  if (!Cloud || !cloudState.user) return;
+
+  try {
+    await Cloud.deletePersonalEntry(entryId);
+  } catch (e) {
+    reportError('個人記録のクラウド削除に失敗しました', e);
+  }
+}
+
 // ログイン・グループ参加のあと、「共有する」の記録をまとめて反映する
 async function syncAllShared() {
   if (!canShare()) return;
@@ -440,22 +472,85 @@ async function syncAllShared() {
   } catch (e) { reportError('共有に失敗しました', e); }
 }
 
-function onCloudState(state) {
+async function onCloudState(state) {
   const hadGroup = cloudState.group && cloudState.group.id;
   cloudState = state;
+
+  // ログインしていない場合
+  if (!state.user) {
+    setPersonalStorageKey(null);
+  } else {
+    // Googleアカウントごとの保存先に切り替える
+    const uid = state.user.uid;
+    setPersonalStorageKey(uid);
+
+    try {
+      // Firebaseから自分の記録を読み込む
+      let entries = await Cloud.loadPersonalEntries();
+
+      // Firebaseにまだ記録がなければ、以前の端末内記録を確認する
+      if (entries.length === 0) {
+        let oldEntries = [];
+
+        try {
+          oldEntries = JSON.parse(
+            localStorage.getItem(STORAGE_KEY) || '[]'
+          );
+          if (!Array.isArray(oldEntries)) oldEntries = [];
+        } catch (e) {
+          oldEntries = [];
+        }
+
+        if (
+          oldEntries.length > 0 &&
+          confirm(
+            `このGoogleアカウントに、以前の端末内記録 ${oldEntries.length} 件を移行しますか？`
+          )
+        ) {
+          const result = await Cloud.migratePersonalEntries(oldEntries);
+
+          // 移行後にFirebaseから読み直す
+          entries = await Cloud.loadPersonalEntries();
+
+          if (result.migrated) {
+            alert(`${result.count} 件の記録を移行しました。`);
+          }
+        }
+      }
+
+      // 読み込み中に別アカウントへ切り替わっていないか確認
+      if (!cloudState.user || cloudState.user.uid !== uid) return;
+
+      saveEntries(entries);
+
+      if (currentView === 'home') renderHome();
+      if (currentView === 'detail') renderDetail();
+      if (currentView === 'stats') renderStats();
+
+    } catch (e) {
+      reportError('個人記録の読み込みに失敗しました', e);
+    }
+  }
+
   const nowGroup = state.user && state.group ? state.group.id : null;
 
-  // 共有投稿の購読を、グループが変わったときに張り直す
-  if (unsubPosts) { unsubPosts(); unsubPosts = null; }
+  if (unsubPosts) {
+    unsubPosts();
+    unsubPosts = null;
+  }
+
   sharedPosts = [];
+
   if (nowGroup) {
     unsubPosts = Cloud.subscribePosts(posts => {
       sharedPosts = posts;
       if (currentView === 'friends') renderFriends();
       if (currentView === 'post') renderPost();
     });
+
     if (hadGroup !== nowGroup) syncAllShared();
   }
+
   if (currentView === 'friends') renderFriends();
   if (currentView === 'post' && !nowGroup) showFriends();
 }
