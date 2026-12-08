@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <!-- スマホで画面幅に合わせて表示するための設定 -->
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>我慢ログ</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+  <header class="app-header">
+    <h1 id="header-title">我慢ログ</h1>
+  </header>
+
+  <main>
+    <!-- ===== ホーム画面：記録一覧 ===== -->
+    <section id="home-view" class="view">
+      <!-- 今月の節約額 -->
+      <div class="summary-card">
+        <p class="summary-label">今月、我慢で浮いたお金</p>
+        <p class="summary-amount"><span id="home-saved">0</span><small>円</small></p>
+        <p class="summary-sub">我慢できた回数：<span id="home-count">0</span>回</p>
+      </div>
+
+      <!-- 絞り込みボタン -->
+      <div id="filter-bar" class="filter-bar">
+        <button type="button" class="chip active" data-filter="all">すべて</button>
+        <button type="button" class="chip" data-filter="pending">我慢中</button>
+        <button type="button" class="chip" data-filter="kept">我慢できた</button>
+        <button type="button" class="chip" data-filter="gaveIn">結局やった</button>
+      </div>
+
+      <p id="empty-message" class="empty-message" hidden></p>
+      <ul id="entry-list" class="entry-list"></ul>
+    </section>
+
+    <!-- ===== 記録フォーム（新規・編集の両方で使う） ===== -->
+    <section id="form-view" class="view" hidden>
+      <form id="entry-form" class="entry-form">
+        <label class="field">
+          <span>何を我慢した？（必須）</span>
+          <input id="name-input" type="text" maxlength="50" placeholder="例：ガチャ10連" required>
+        </label>
+
+        <label class="field">
+          <span>金額（円・必須）</span>
+          <input id="amount-input" type="number" inputmode="numeric" min="0" max="9999999" placeholder="例：3000" required>
+        </label>
+
+        <fieldset class="field">
+          <legend>結果</legend>
+          <div class="radio-group">
+            <label><input type="radio" name="result" value="pending"><span>我慢中</span></label>
+            <label><input type="radio" name="result" value="kept" checked><span>我慢できた</span></label>
+            <label><input type="radio" name="result" value="gaveIn"><span>結局やった</span></label>
+          </div>
+        </fieldset>
+
+        <label id="share-field" class="share-field" hidden>
+          <input id="share-input" type="checkbox" checked>
+          <span>友人に共有する（グループのみんなに見えます）</span>
+        </label>
+
+        <label class="field">
+          <span>ひとこと</span>
+          <textarea id="comment-input" rows="3" maxlength="200" placeholder="例：ピックアップ最終日だったけど耐えた"></textarea>
+        </label>
+
+        <div class="field">
+          <span>写真（なくてもOK）</span>
+          <label class="photo-picker" for="photo-input">
+            <img id="photo-preview" alt="" hidden>
+            <span id="photo-placeholder">📷 写真を撮る・選ぶ</span>
+          </label>
+          <input id="photo-input" type="file" accept="image/*" hidden>
+          <button type="button" id="photo-remove" class="btn btn-text" hidden>写真を消す</button>
+        </div>
+
+        <p id="error-message" class="error-message" hidden></p>
+
+        <button type="submit" id="submit-button" class="btn btn-primary">記録する</button>
+        <button type="button" id="cancel-button" class="btn btn-secondary">やめる</button>
+      </form>
+    </section>
+
+    <!-- ===== 詳細画面 ===== -->
+    <section id="detail-view" class="view" hidden>
+      <div id="detail-content" class="detail-card"></div>
+      <div class="detail-actions">
+        <p class="detail-label">結果を変更</p>
+        <div class="result-buttons">
+          <button type="button" class="btn btn-result" data-result="pending">我慢中</button>
+          <button type="button" class="btn btn-result" data-result="kept">我慢できた</button>
+          <button type="button" class="btn btn-result" data-result="gaveIn">結局やった</button>
+        </div>
+        <button type="button" id="edit-button" class="btn btn-secondary">編集する</button>
+        <button type="button" id="delete-button" class="btn btn-danger">削除する</button>
+        <button type="button" id="back-button" class="btn btn-text">一覧に戻る</button>
+      </div>
+    </section>
+
+    <!-- ===== みんな画面（友人共有） ===== -->
+    <section id="friends-view" class="view" hidden>
+      <div id="friends-content"></div>
+    </section>
+
+    <!-- ===== 共有された投稿の詳細（リアクション・コメント） ===== -->
+    <section id="post-view" class="view" hidden>
+      <div id="post-content"></div>
+    </section>
+
+    <!-- ===== 集計画面 ===== -->
+    <section id="stats-view" class="view" hidden>
+      <h2 class="section-title">今月</h2>
+      <div id="stats-month" class="stats-grid"></div>
+      <h2 class="section-title">これまでの合計</h2>
+      <div id="stats-total" class="stats-grid"></div>
+      <h2 class="section-title">月ごとの節約額</h2>
+      <ul id="stats-monthly" class="monthly-list"></ul>
+    </section>
+  </main>
+
+  <!-- 右下の新規記録ボタン（ホーム画面のみ表示） -->
+  <button id="add-button" class="fab" aria-label="新しく記録する">＋</button>
+
+  <!-- 下のメニュー -->
+  <nav class="bottom-nav">
+    <button type="button" id="nav-home" class="nav-item active">🏠<span>ホーム</span></button>
+    <button type="button" id="nav-friends" class="nav-item">👥<span>みんな</span></button>
+    <button type="button" id="nav-stats" class="nav-item">📊<span>集計</span></button>
+  </nav>
+
+  <div id="toast" class="toast" hidden></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
